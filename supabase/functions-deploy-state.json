@@ -5,6 +5,14 @@
       "hasChanged": false,
       "hash": "e9963d2df8edcada05ba7f832e7bd9f3136a7cdc7723ee7fe8b9c7a8beaf6c9b"
     },
+    "bids-find": {
+      "hasChanged": false,
+      "hash": "2f4ea934bef873c5891644d51e27772b45691f3072f2f907ed90cde2e7cb5550"
+    },
+    "bids-inbound": {
+      "hasChanged": false,
+      "hash": "1dbd944465fb88c1ee38b4662fb1fc6073fcbe50ef6f093c98eda3bcb5228207"
+    },
     "manage-users": {
       "hasChanged": false,
       "hash": "e0e0e5e27cf73f974dcb07849c1c9084b92b345533a5a0dd394f526046c47053"
