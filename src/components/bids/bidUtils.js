@@ -124,11 +124,11 @@ export function leadFromForm(f) {
 // Together they cover every county we serve, so alerts from these three replace checking dozens of local papers.
 export const NEWS_PORTALS = [
   { state: 'OH', name: 'Public Notices Ohio', owner: 'Ohio News Media Association', url: 'https://publicnoticesohio.com',
-    note: 'Free to search by county and keyword. Custom email alerts may be a paid feature: check when you sign up.' },
+    note: 'Manual searches are free. Daily email alerts (Smart Search) are paid: the sign-up page lists $75 a month, $125 for six months or $200 a year. Check the current price. Their terms limit the site to personal, non-commercial use, so ask the association before copying notices in bulk.' },
   { state: 'PA', name: 'Public Notice PA', owner: 'Pennsylvania NewsMedia Association', url: 'https://publicnoticepa.com',
-    note: 'Offers email notifications for saved searches.' },
+    note: 'Manual searches are free. Smart Search sends a daily email of saved searches; the sign-up page says free but the terms mention a fee, so confirm the price. Same terms as Ohio: personal, non-commercial use, no copying into databases.' },
   { state: 'WV', name: 'WV Legals', owner: 'West Virginia Press Association', url: 'https://wvlegals.com',
-    note: 'Free search and email alerts by county or keyword.' },
+    note: 'Free search. Email alerts by county (price not stated). The site publishes no terms of use and its robots.txt allows crawlers, so its county pages can also be added under Public pages below.' },
 ];
 
 // Words to put in each portal's saved search / alert

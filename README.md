@@ -176,11 +176,16 @@ Together they cover all 42 counties, so there is no need to list individual news
 
 1. Set the **alert address** (Alert emails section).
 2. On each of the three sites make a free account, save a search with the keywords and counties the screen shows (both have a Copy button),
-   and choose a daily email alert to that address. Some features (Ohio's custom alerts in particular) may be paid; check when you sign up.
+   and choose a daily email alert to that address. Ohio's daily alerts are a paid feature (its sign-up page lists $75 a month or $200 a year); Pennsylvania's price is unclear and West Virginia's isn't stated, so check when you sign up.
 3. The first alert from each site is turned away because its sender isn't listed yet. It appears under **Turned away**: click **Allow** once.
    From then on that sender is read every morning. (The turned-away email itself isn't kept, only who sent it and the subject.)
 
 Not every local paper posts to its state site, so an occasional notice you spot yourself can be pasted in with *Add / Import -> Paste a notice*.
+
+**Why the app doesn't read these three sites directly.** Ohio's and Pennsylvania's sites limit use to "personal, non-commercial use" and forbid copying notices into a
+database or archive, and their robots.txt blocks AI crawlers by name (including ClaudeBot). Their searches also run through page postbacks with no stable web address. So use their
+alerts, or ask the association in writing for permission or a data feed (Ohio's terms allow "written consent"). West Virginia's site has no terms page and its robots.txt allows
+crawlers, so its five county pages (for example `wvlegals.com/county/marshall/`) can be added under *Public pages we watch*; that is not a legal opinion, just what the site publishes.
 
 Not covered: scraping paid portals (BidNet, OhioBuys and similar generally forbid it; use their alert emails instead), and PDFs or pages that only
 render with JavaScript.
