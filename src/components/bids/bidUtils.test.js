@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   areaOf, countySet, daysUntil, dueInfo, isClosed, computeMetrics, filterLeads, sortLeads, DEFAULT_FILTERS,
   parseLeadsJson, parseItemLines, leadFromForm, safeUrl, nfpaOf, brandsOf, itemSummary,
-  allowRuleFor, addAllowedSender, countiesFor, NEWS_PORTALS, ALERT_KEYWORDS,
+  allowRuleFor, addAllowedSender, countiesFor, NEWS_PORTALS, ALERT_KEYWORDS, isSignal,
 } from './bidUtils';
 
 const set = countySet([{ state: 'OH', county: 'Stark' }, { state: 'OH', county: 'Columbiana' }, { state: 'WV', county: 'Ohio' }, { state: 'PA', county: 'Erie' }]);
@@ -160,5 +160,27 @@ describe('local news setup helpers', () => {
     expect(NEWS_PORTALS.map((p) => p.state)).toEqual(['OH', 'PA', 'WV']);
     expect(NEWS_PORTALS.every((p) => /^https:\/\//.test(p.url))).toBe(true);
     expect(ALERT_KEYWORDS.length).toBeGreaterThan(5);
+  });
+});
+
+describe('early signals (meeting agendas)', () => {
+  const sig = (o) => L({ stage: 'upcoming', due_date: null, ...o });
+  it('labels a signal with no date as "Not out yet" rather than "No due date"', () => {
+    expect(dueInfo(sig({}), TODAY)).toEqual({ label: 'Not out yet', tone: 'none' });
+    expect(dueInfo(L({ due_date: null }), TODAY).label).toBe('No due date');
+    expect(isSignal(sig({}))).toBe(true);
+    expect(isSignal(L({}))).toBe(false);
+    expect(isSignal(L({ stage: undefined }))).toBe(false);
+  });
+  it('filters by stage', () => {
+    const leads = [L({ agency_name: 'Open FD' }), sig({ agency_name: 'Signal FD' })];
+    const run = (stage) => filterLeads(leads, { ...DEFAULT_FILTERS, stage }, set, TODAY).map((l) => l.agency_name);
+    expect(run('all')).toEqual(['Open FD', 'Signal FD']);
+    expect(run('open')).toEqual(['Open FD']);
+    expect(run('upcoming')).toEqual(['Signal FD']);
+  });
+  it('shows a signal by default and sorts it after dated bids', () => {
+    const leads = [sig({ agency_name: 'Signal FD' }), L({ agency_name: 'Dated FD', due_date: '2026-12-20' })];
+    expect(sortLeads(filterLeads(leads, DEFAULT_FILTERS, set, TODAY), 'due', TODAY).map((l) => l.agency_name)).toEqual(['Dated FD', 'Signal FD']);
   });
 });

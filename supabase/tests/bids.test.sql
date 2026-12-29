@@ -183,3 +183,55 @@ EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'ok - anonymous visitors
 
 RESET ROLE;
 \echo BID FINDER TABLE TESTS PASSED
+
+-- ── Early signals (meeting agendas) ─────────────────────────────────────────
+RESET ROLE;
+SELECT pg_temp.assert(bid_norm_agency('Beaver Twp Fire Dept') = bid_norm_agency('Beaver Township Fire Department'), 'Twp and Township are the same agency');
+SELECT pg_temp.assert(bid_norm_agency('Rochester Boro Fire') = bid_norm_agency('Rochester Borough Fire Company'), 'Boro and Borough are the same agency');
+SELECT pg_temp.assert(bid_norm_agency('Beaver Township Fire') <> bid_norm_agency('Beaver Fire'), 'a township and a place of the same name stay distinct');
+SELECT pg_temp.assert(bid_norm_agency('City of Columbiana') <> bid_norm_agency('Columbiana Fire Department'), 'a city and its fire department still stay distinct');
+DELETE FROM bid_leads;
+SELECT pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+SELECT pg_temp.assert((import_bid_leads('[{"agency_name":"Beaver Township Fire","state":"PA","county":"Beaver","stage":"upcoming","summary":"Trustees will advertise for SCBA bids",
+  "items":[{"item_name":"SCBA packs"}],"sources":[{"source":"Agenda","url":"https://beaver.example/agenda.pdf"}]}]')->>'inserted')::int = 1, 'an early signal is stored');
+SELECT pg_temp.assert((SELECT stage FROM bid_leads WHERE state = 'PA') = 'upcoming', 'it is marked upcoming');
+SELECT pg_temp.assert((SELECT stage FROM bid_leads LIMIT 1) = 'upcoming' AND (SELECT due_date FROM bid_leads LIMIT 1) IS NULL, 'an early signal needs no due date');
+-- the same signal seen again (another document) does not duplicate
+SELECT pg_temp.assert((import_bid_leads('[{"agency_name":"Beaver Twp Fire Dept","state":"PA","stage":"upcoming","items":[{"item_name":"SCBA cylinders"}],"sources":[{"url":"https://beaver.example/minutes.pdf"}]}]')->>'merged')::int = 1, 'a repeat signal merges');
+SELECT pg_temp.assert((SELECT jsonb_array_length(sources) FROM bid_leads) = 2, 'and keeps both documents as sources');
+-- the real bid arrives: it upgrades the signal and counts as news again
+RESET ROLE; UPDATE bid_leads SET stage_changed_at = now() - interval '5 days'; SELECT pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+SELECT pg_temp.assert((import_bid_leads('[{"agency_name":"Beaver Township Fire Department","state":"PA","solicitation_number":"BT-26-3","due_date":"2027-01-20","stage":"open",
+  "items":[{"item_name":"SCBA packs","quantity":10}],"sources":[{"source":"Notice","url":"https://news.example/bt"}]}]')->>'merged')::int = 1, 'the real bid merges into the earlier signal');
+SELECT pg_temp.assert((SELECT count(*) FROM bid_leads) = 1, 'still one lead');
+SELECT pg_temp.assert((SELECT stage || '/' || due_date::text || '/' || solicitation_number FROM bid_leads) = 'open/2027-01-20/BT-26-3', 'the signal became an open bid with its due date and number');
+SELECT pg_temp.assert((SELECT stage_changed_at > now() - interval '1 minute' FROM bid_leads), 'and counts as news again');
+SELECT pg_temp.assert((SELECT jsonb_array_length(sources) FROM bid_leads) = 3, 'with all three sources');
+-- an open bid never goes back to being a signal
+SELECT import_bid_leads('[{"agency_name":"Beaver Township Fire Department","state":"PA","stage":"upcoming","items":[{"item_name":"SCBA"}]}]');
+SELECT pg_temp.assert((SELECT stage FROM bid_leads) = 'open', 'a later mention does not downgrade an open bid');
+
+-- a new signal must not be swallowed by a CLOSED bid from the same agency
+RESET ROLE; DELETE FROM bid_leads; SELECT pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+SELECT import_bid_leads('[{"agency_name":"Erie Fire Authority","state":"PA","due_date":"2025-03-01","stage":"open","items":[{"item_name":"Fire hose"}]}]');
+SELECT pg_temp.assert((import_bid_leads('[{"agency_name":"Erie Fire Authority","state":"PA","stage":"upcoming","items":[{"item_name":"Fire hose"}]}]')->>'inserted')::int = 1, 'a signal does not merge into last year''s closed bid');
+UPDATE bid_leads SET status = 'Passed' WHERE stage = 'open';
+SELECT pg_temp.assert((import_bid_leads('[{"agency_name":"Erie Fire Authority","state":"PA","stage":"upcoming","items":[{"item_name":"Fire hose"}]}]')->>'merged')::int = 1, 'but a repeat of the open signal still merges with it');
+SELECT pg_temp.assert((SELECT count(*) FROM bid_leads) = 2, 'two leads in total');
+DO $$ BEGIN
+  UPDATE bid_leads SET stage = 'maybe'; RAISE EXCEPTION 'FAILED: bad stage accepted';
+EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'ok - stage cannot be edited directly'; END $$;
+
+-- bid_documents: office reads, nobody writes from the app
+SELECT pg_temp.as_user(NULL);
+RESET ROLE;
+INSERT INTO bid_documents (url, status, found) VALUES ('https://beaver.example/agenda.pdf', 'read', 1);
+SELECT pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+SELECT pg_temp.assert((SELECT count(*) FROM bid_documents) = 1, 'office can see which PDFs were read');
+DO $$ BEGIN
+  INSERT INTO bid_documents (url, status) VALUES ('https://x.example/forged.pdf', 'read'); RAISE EXCEPTION 'FAILED: office wrote a document row';
+EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'ok - document log is written by the server only'; END $$;
+SELECT pg_temp.as_user('00000000-0000-0000-0000-0000000000b1');
+SELECT pg_temp.assert((SELECT count(*) FROM bid_documents) = 0, 'sales cannot see the document log');
+RESET ROLE;
+\echo EARLY SIGNAL TESTS PASSED

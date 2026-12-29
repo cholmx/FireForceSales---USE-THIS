@@ -116,7 +116,7 @@ const AddBidModal = ({ isOffice, onImport, onExtract, onLoadSamples, onRemoveSam
 
           {tab === 'json' && (
             <form onSubmit={submitJson} className="space-y-3">
-              <p className="text-xs text-gray-600">Paste a JSON array of leads (or one lead), or upload a <code>.json</code> file. Fields: agency_name, state, county, city, solicitation_number, due_date (YYYY-MM-DD), grant_funded, summary, items [item_name, quantity, preferred_brands, nfpa_standards], sources [source, url].</p>
+              <p className="text-xs text-gray-600">Paste a JSON array of leads (or one lead), or upload a <code>.json</code> file. Fields: agency_name, state, county, city, solicitation_number, due_date (YYYY-MM-DD), grant_funded, stage ("open" or "upcoming" for an early signal), summary, items [item_name, quantity, preferred_brands, nfpa_standards], sources [source, url].</p>
               <input type="file" accept="application/json,.json" onChange={readFile} aria-label="Upload JSON file" className="text-xs" />
               <textarea value={json} onChange={(e) => setJson(e.target.value)} rows={10} aria-label="Leads JSON" className={`${input} font-mono text-xs`} placeholder='[{"agency_name": "…", "state": "OH", "county": "Stark", "due_date": "2026-12-15"}]' />
               <div className="flex justify-end gap-3">

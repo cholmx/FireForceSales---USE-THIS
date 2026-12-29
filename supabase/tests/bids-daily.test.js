@@ -6,12 +6,17 @@ const h = vi.hoisted(() => ({ handler: null, env: {}, db: null, rpcCalls: [], ca
 const today = () => new Date().toISOString().slice(0, 10);
 const inDays = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
 
-const lead = (o = {}) => ({
+const lead = (o = {}) => {
+  const l = {
   id: `l-${Math.random().toString(36).slice(2, 8)}`, agency_name: 'Test FD', city: 'Town', county: 'Stark', state: 'OH', solicitation_number: null,
   due_date: inDays(30), grant_funded: false, status: 'New', summary: '', items: [{ item_name: 'SCBA', quantity: 4 }],
   sources: [{ source: 'Paper', url: 'https://news.example/a' }], categories: ['SCBA'], is_sample: false,
-  first_seen_at: new Date().toISOString(), ...o,
-});
+  first_seen_at: new Date().toISOString(), stage: 'open', ...o,
+  };
+  // unless a test says otherwise, a lead became what it is when it was first seen
+  if (!('stage_changed_at' in o)) l.stage_changed_at = l.first_seen_at;
+  return l;
+};
 
 const reset = () => {
   h.env = { SUPABASE_URL: 'http://x', SUPABASE_SERVICE_ROLE_KEY: 'svc', BIDS_CRON_SECRET: 'cron-secret-123', RESEND_API_KEY: 're_test_key',
@@ -300,5 +305,57 @@ describe('daily', () => {
     const r = await call({ action: 'daily', origin: 'https://app.example.com' }, asCron);
     expect(r.json.feed.ok).toBe(false);
     expect(r.json.digest.sent).toBe(true);
+  });
+
+  it('puts early signals from meetings in their own section, with no due date and a plain label', async () => {
+    h.db.bid_leads = [
+      lead({ agency_name: 'Open FD' }),
+      lead({ agency_name: 'Signal Twp Fire', stage: 'upcoming', due_date: null, summary: 'Trustees will advertise for SCBA bids (Dec 3 meeting)' }),
+    ];
+    await call({ action: 'digest' }, asCron);
+    const mail = allMails()[0];
+    expect(mail.subject).toMatch(/1 new, 1 early signal \(/);
+    expect(mail.html).toContain('Early signals from meetings (1)');
+    expect(mail.html).toContain('Early signal: no bid is out yet');
+    expect(mail.html).toContain('Trustees will advertise for SCBA bids');
+    expect(mail.text).toContain('Early signal: no bid is out yet');
+    const afterSignal = mail.html.slice(mail.html.indexOf('Early signals from meetings'));
+    expect(afterSignal).not.toMatch(/Due: No due date/);
+    expect(mail.html.indexOf('New bids (1)')).toBeLessThan(mail.html.indexOf('Early signals from meetings'));
+  });
+  it('sends only a signals section when there are no new open bids', async () => {
+    h.db.bid_leads = [lead({ agency_name: 'Signal FD', stage: 'upcoming', due_date: null })];
+    await call({ action: 'digest' }, asCron);
+    expect(allMails()[0].subject).toMatch(/0 new, 1 early signal/);
+    expect(allMails()[0].html).not.toContain('New bids (');
+  });
+  it('mentions it again when a signal becomes a real bid, but not before', async () => {
+    const old = new Date(Date.now() - 5 * 86400000).toISOString();
+    h.db.bid_digests = [{ sent_at: new Date(Date.now() - 86400000).toISOString() }];
+    h.db.bid_leads = [lead({ agency_name: 'Upgraded FD', first_seen_at: old, stage_changed_at: new Date().toISOString() }), lead({ agency_name: 'Quiet FD', first_seen_at: old, stage_changed_at: old })];
+    await call({ action: 'digest' }, asCron);
+    const html = allMails()[0].html;
+    expect(html).toContain('Upgraded FD');
+    expect(html).not.toContain('Quiet FD');
+  });
+  it('never lists an early signal as "due within 7 days"', async () => {
+    const old = new Date(Date.now() - 5 * 86400000).toISOString();
+    h.db.bid_digests = [{ sent_at: new Date(Date.now() - 86400000).toISOString() }];
+    h.db.bid_leads = [lead({ agency_name: 'Signal FD', stage: 'upcoming', due_date: inDays(3), first_seen_at: old, stage_changed_at: old })];
+    const r = await call({ action: 'digest' }, asCron);
+    expect(r.json.digest.sent).toBe(false);
+  });
+  it('caps early signals at 20 and says how many more', async () => {
+    h.db.bid_leads = Array.from({ length: 25 }, (_, i) => lead({ agency_name: `Sig ${i}`, stage: 'upcoming', due_date: null }));
+    await call({ action: 'digest' }, asCron);
+    const mail = allMails()[0];
+    expect(mail.subject).toMatch(/25 early signals/);
+    expect(mail.html).toContain('and 5 more early signals');
+  });
+  it('treats leads from before stages existed (no stage field) as open bids', async () => {
+    const l = lead({ agency_name: 'Legacy FD' }); delete l.stage; delete l.stage_changed_at;
+    h.db.bid_leads = [l];
+    await call({ action: 'digest' }, asCron);
+    expect(allMails()[0].html).toContain('New bids (1)');
   });
 });

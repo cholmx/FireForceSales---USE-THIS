@@ -7,7 +7,7 @@ export const DEFAULT_FEED_URL = '/data/fire_equipment_leads.json';
 
 export const DEFAULT_FILTERS = {
   search: '', state: 'all', county: 'all', category: 'all', status: 'all',
-  grantOnly: false, area: 'served', showClosed: false, sort: 'due',
+  grantOnly: false, area: 'served', showClosed: false, sort: 'due', stage: 'all',
 };
 
 // Local calendar date as YYYY-MM-DD (due dates are plain dates, so don't compare them in UTC)
@@ -33,8 +33,10 @@ export const isClosed = (lead, today) => lead.status === 'Passed' || (lead.due_d
 const fmtDate = (d) => new Date(`${d}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
 // How to show a due date: text plus a tone the UI maps to a color
+export const isSignal = (lead) => lead.stage === 'upcoming';
+
 export function dueInfo(lead, today) {
-  if (!lead.due_date) return { label: 'No due date', tone: 'none' };
+  if (!lead.due_date) return { label: isSignal(lead) ? 'Not out yet' : 'No due date', tone: 'none' };
   const d = daysUntil(lead.due_date, today);
   const date = fmtDate(lead.due_date);
   if (d < 0) return { label: `${date} · closed`, tone: 'closed' };
@@ -76,6 +78,8 @@ export function filterLeads(leads, f, set, today) {
     if (f.category !== 'all' && !(l.categories ?? []).includes(f.category)) return false;
     if (f.status !== 'all' && l.status !== f.status) return false;
     if (f.grantOnly && !l.grant_funded) return false;
+    if (f.stage === 'open' && isSignal(l)) return false;
+    if (f.stage === 'upcoming' && !isSignal(l)) return false;
     return !q || searchText(l).includes(q);
   });
 }

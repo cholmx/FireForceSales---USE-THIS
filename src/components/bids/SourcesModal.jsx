@@ -3,7 +3,7 @@ import { STATE_NAMES, SERVICE_STATES, safeUrl, NEWS_PORTALS, ALERT_KEYWORDS, cou
 
 const input = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-red-500 focus:border-transparent';
 const label = 'block text-xs font-semibold text-gray-600 mb-1';
-const EMPTY = { name: '', url: '', state: 'OH', county: '' };
+const EMPTY = { name: '', url: '', state: 'OH', county: '', read_pdfs: false };
 
 const Dot = ({ ok, children }) => (
   <span className={`inline-flex items-center gap-1.5 text-xs ${ok ? 'text-emerald-700' : 'text-amber-700'}`}>
@@ -66,7 +66,7 @@ const SourcesModal = ({ bids, onClose }) => {
   const addPage = async (e) => {
     e.preventDefault();
     if (!safeUrl(form.url.trim())) return setMsg({ ok: false, text: 'The link must start with http:// or https://' });
-    const r = await run('add', () => bids.addPage({ name: form.name.trim(), url: form.url.trim(), state: form.state, county: form.county.trim() || null }), () => 'Page added. It is read on the next daily run, or click Check now.');
+    const r = await run('add', () => bids.addPage({ name: form.name.trim(), url: form.url.trim(), state: form.state, county: form.county.trim() || null, read_pdfs: form.read_pdfs }), () => 'Page added. It is read on the next daily run, or click Check now.');
     if (r !== undefined) setForm(EMPTY);
   };
   const allowSender = (sender) => {
@@ -138,7 +138,7 @@ const SourcesModal = ({ bids, onClose }) => {
           {/* Pages */}
           <section aria-label="Watched pages">
             <h4 className="text-sm font-bold text-gray-900">Public pages we watch</h4>
-            <p className="text-xs text-gray-500 mt-1 mb-3">Township, city, county and fire-district bid pages. Each is read once a day, only when it changed, and the site's robots.txt rules are respected. Pages that need JavaScript, or that are just a PDF, can't be read yet; add the page that links to them instead.</p>
+            <p className="text-xs text-gray-500 mt-1 mb-3">Township, city, county and fire-district bid pages. Each is read once a day, only when it changed, and the site's robots.txt rules are respected. Pages that only work with JavaScript can't be read. An address that is itself a PDF (such as a "current agenda" file that is replaced each meeting) is read whenever it changes. For a page that lists agendas, switch on "PDFs" to read each new one.</p>
             {pages.length === 0 ? <p className="text-sm text-gray-400 mb-3">No pages yet.</p> : (
               <div className="overflow-x-auto border border-gray-200 rounded-lg mb-4">
                 <table className="w-full text-xs">
@@ -157,6 +157,7 @@ const SourcesModal = ({ bids, onClose }) => {
                         </td>
                         <td className="px-3 py-2 align-top whitespace-nowrap space-x-3 text-right">
                           <button onClick={() => run(`c${p.id}`, () => bids.checkPage(p.id), (r) => `Checked: ${r.pages?.found ?? 0} bids found.`)} disabled={!!busy || !p.active} className="font-semibold text-gray-700 hover:underline disabled:opacity-40">Check now</button>
+                          <button onClick={() => run(`f${p.id}`, () => bids.updatePage(p.id, { read_pdfs: !p.read_pdfs }), () => (p.read_pdfs ? 'Agenda PDFs will no longer be read for this page.' : 'Agenda PDFs on this page will be read on the next check.'))} disabled={!!busy} aria-label={`Read agenda PDFs for ${p.name}`} aria-pressed={!!p.read_pdfs} className={`font-semibold hover:underline ${p.read_pdfs ? 'text-blue-700' : 'text-gray-500'}`}>PDFs: {p.read_pdfs ? 'on' : 'off'}</button>
                           <button onClick={() => run(`p${p.id}`, () => bids.updatePage(p.id, { active: !p.active }), () => (p.active ? 'Paused.' : 'Resumed.'))} disabled={!!busy} className="font-semibold text-gray-700 hover:underline">{p.active ? 'Pause' : 'Resume'}</button>
                           <button onClick={() => window.confirm(`Stop watching ${p.name}?`) && run(`d${p.id}`, () => bids.deletePage(p.id), () => 'Removed.')} disabled={!!busy} className="font-semibold text-red-700 hover:underline">Remove</button>
                         </td>
@@ -172,6 +173,10 @@ const SourcesModal = ({ bids, onClose }) => {
               <div><label className={label} htmlFor="w-state">State</label>
                 <select id="w-state" className={input} value={form.state} onChange={(e) => setForm((f) => ({ ...f, state: e.target.value }))}>{SERVICE_STATES.map((s) => <option key={s} value={s}>{STATE_NAMES[s]}</option>)}</select></div>
               <div><label className={label} htmlFor="w-county">County</label><input id="w-county" className={input} value={form.county} onChange={(e) => setForm((f) => ({ ...f, county: e.target.value }))} placeholder="Stark" /></div>
+              <label className="col-span-2 md:col-span-5 flex items-start gap-2 text-xs text-gray-700">
+                <input type="checkbox" className="mt-0.5" checked={form.read_pdfs} onChange={(e) => setForm((f) => ({ ...f, read_pdfs: e.target.checked }))} />
+                <span><strong>This is a meeting agenda or minutes page: also read the PDFs linked on it.</strong> Each new agenda or minutes PDF is read once, and anything saying the agency will seek bids shows up as an <em>early signal</em>. A PDF costs about three page-reads of the daily AI limit.</span>
+              </label>
               <div className="col-span-2 md:col-span-5 flex justify-end"><button type="submit" disabled={!!busy} className="px-4 py-2 bg-red-600 text-white rounded-lg text-sm font-semibold disabled:opacity-60">Add page</button></div>
             </form>
           </section>

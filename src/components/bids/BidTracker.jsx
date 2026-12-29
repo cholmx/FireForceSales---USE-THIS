@@ -7,7 +7,7 @@ import FeedSettingsModal from './FeedSettingsModal';
 import SourcesModal from './SourcesModal';
 import {
   STATUSES, CATEGORIES, SERVICE_STATES, STATE_NAMES, DEFAULT_FILTERS, todayISO, areaOf, dueInfo, computeMetrics,
-  filterLeads, sortLeads, itemSummary, nfpaOf, brandsOf, safeUrl,
+  filterLeads, sortLeads, itemSummary, nfpaOf, brandsOf, safeUrl, isSignal,
 } from './bidUtils';
 
 const Metric = ({ label, value, hint }) => (
@@ -101,7 +101,7 @@ const BidTracker = () => {
 
       {/* Metrics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Metric label="Active leads" value={metrics.active} hint="open, in our counties" />
+        <Metric label="Active leads" value={metrics.active} hint="open bids and early signals, in our counties" />
         <Metric label="Due within 14 days" value={metrics.due14} />
         <Metric label="Grant-funded" value={metrics.grant} hint="FEMA AFG and other grants" />
         <Metric label="Reviewing or quoted" value={metrics.inProgress} />
@@ -147,6 +147,11 @@ const BidTracker = () => {
                 <option value="all">All statuses</option>
                 {STATUSES.map((s) => <option key={s}>{s}</option>)}
               </select>
+              <select aria-label="Stage" value={filters.stage} onChange={setF('stage')} className={select}>
+                <option value="all">Open bids + early signals</option>
+                <option value="open">Open bids only</option>
+                <option value="upcoming">Early signals only</option>
+              </select>
               <select aria-label="Service area" value={filters.area} onChange={setF('area')} className={select}>
                 <option value="served">Our counties + county unknown</option>
                 <option value="in">Our counties only</option>
@@ -189,6 +194,7 @@ const BidTracker = () => {
                           <div className="text-xs text-gray-500">{[l.city, l.county ? `${l.county} Co.` : null, l.state].filter(Boolean).join(', ')}</div>
                           <div className="flex flex-wrap gap-1 mt-1">
                             {l.is_sample && <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border border-gray-300 text-gray-600">Sample</span>}
+                            {isSignal(l) && <span title="A meeting said the agency will seek bids; none is out yet" className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border border-blue-300 bg-blue-50 text-blue-700">Early signal</span>}
                             {l.grant_funded && <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border border-emerald-300 bg-emerald-50 text-emerald-700">Grant</span>}
                             {area === 'unknown' && <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-800">County?</span>}
                             {area === 'outside' && <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded border border-gray-300 bg-gray-50 text-gray-600">Outside</span>}

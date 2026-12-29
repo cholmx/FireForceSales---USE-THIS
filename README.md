@@ -160,7 +160,7 @@ Setup:
 3. **SAM.gov key:** sign in at sam.gov, open *Account Details* and request a public API key. SAM.gov limits requests per day by account type and
    does not publish the numbers, so the app uses as few as it can (usually one a day) and backs off on a rate-limit reply.
 4. **Pages:** Bids -> Sources -> add each page (name, address, state, county). Use the page that *lists* the bids. Pages that need JavaScript
-   to show anything, and addresses that are only a PDF, can't be read yet; the Sources screen says so for each page.
+   to show anything can't be read; the Sources screen says so for each page.
 5. **Alert emails:** pick an address on your domain (for example `bids@fforcesales.com`), subscribe the alert services to it (or forward
    to it), then put the addresses you expect mail from in *Allowed senders* (`bidnet.com, you@example.com`). **Nothing is accepted until you list senders.**
    The inbound receiver supports:
@@ -187,7 +187,19 @@ database or archive, and their robots.txt blocks AI crawlers by name (including 
 alerts, or ask the association in writing for permission or a data feed (Ohio's terms allow "written consent"). West Virginia's site has no terms page and its robots.txt allows
 crawlers, so its five county pages (for example `wvlegals.com/county/marshall/`) can be added under *Public pages we watch*; that is not a legal opinion, just what the site publishes.
 
-Not covered: scraping paid portals (BidNet, OhioBuys and similar generally forbid it; use their alert emails instead), and PDFs or pages that only
+**Meeting agendas and minutes (PDFs).** Councils, township trustees and county commissioners usually authorize buying equipment at a meeting, weeks before a bid
+notice runs. To catch that early: Bids -> Sources -> add the page that *lists* the agendas and tick **"This is a meeting agenda or minutes page"** (or switch **PDFs: on**
+for an existing page). Each new agenda or minutes PDF linked on that page is sent to Claude **once** (up to 3 new ones per page per run, recorded so it is never read twice).
+Also, an address that is itself a PDF, such as a "current agenda" file replaced each meeting, is read whenever the file changes.
+
+- A bid already out becomes an **open bid**. A meeting saying the agency *will* seek bids or has authorized buying becomes an **early signal**: it shows an "Early signal" badge,
+  "Not out yet" instead of a due date, and its own section in the daily email. When the real notice appears for the same agency and equipment, the signal is **upgraded** into
+  that bid (not duplicated) and is counted as news again. Routine items (paying bills, a purchase already approved from a named vendor) are ignored.
+- **Cost and limits:** a PDF counts as 3 of the 150 daily AI reads, so up to 50 PDFs a day. Files over 6 MB (`BIDS_PDF_MAX_BYTES`), or over 100 pages, are skipped and remembered. Claude reads the
+  PDF directly, so scanned (image-only) agendas work too, but a long packet costs more than a short agenda. robots.txt is respected for PDFs as well.
+- Matching understands "Twp" = "Township" and "Boro" = "Borough", so "Beaver Twp Fire Dept" and "Beaver Township Fire Department" are one agency.
+
+Not covered: scraping paid portals (BidNet, OhioBuys and similar generally forbid it; use their alert emails instead), and pages that only
 render with JavaScript.
 
 ## Invoice numbers & audit trail

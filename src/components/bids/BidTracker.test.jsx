@@ -29,8 +29,8 @@ const makeBids = (leads, over = {}) => ({
   runDiscovery: vi.fn().mockResolvedValue({ report: { sam: { skipped: true, reason: 'No SAM_API_KEY secret is set.' }, pages: { checked: 1, found: 2, inserted: 1, problems: 0 }, email: { processed: 1, found: 0 } } }),
   checkPage: vi.fn().mockResolvedValue({ pages: { found: 1 } }), addPage: vi.fn().mockResolvedValue(), updatePage: vi.fn().mockResolvedValue(), deletePage: vi.fn().mockResolvedValue(),
   loadPages: vi.fn().mockResolvedValue([
-    { id: 'p1', name: 'Stark Twp Fire', url: 'https://stark.example/bids', state: 'OH', county: 'Stark', active: true, last_checked_at: '2026-11-19T12:00:00Z', last_status: 'Found 1 open bid (1 new, 0 already known)' },
-    { id: 'p2', name: 'Old Page', url: 'https://old.example', state: 'PA', county: null, active: false, last_checked_at: null, last_status: null },
+    { id: 'p1', name: 'Stark Twp Fire', url: 'https://stark.example/bids', state: 'OH', county: 'Stark', active: true, read_pdfs: true, last_checked_at: '2026-11-19T12:00:00Z', last_status: 'Found 1 open bid (1 new, 0 already known)' },
+    { id: 'p2', name: 'Old Page', url: 'https://old.example', state: 'PA', county: null, active: false, read_pdfs: false, last_checked_at: null, last_status: null },
   ]),
   loadIgnoredSenders: vi.fn().mockResolvedValue([
     { id: 9, received_at: '2026-11-20T09:00:00Z', sender: 'alerts@newspaper.example', subject: 'Legal notices: Stark County' },
@@ -251,6 +251,28 @@ describe('FireBid Tracker', () => {
     expect(screen.queryByRole('button', { name: 'Sources' })).toBeNull();
   });
 
+  it('marks early signals from meetings, shows "Not out yet" instead of a due date, and can filter by stage', () => {
+    h.bids = makeBids([
+      lead({ agency_name: 'Open FD', due_date: inDays(10) }),
+      lead({ agency_name: 'Signal Twp Fire', stage: 'upcoming', due_date: null, summary: 'Trustees authorized advertising for a tanker' }),
+    ]);
+    render(<BidTracker />);
+    const signalRow = screen.getAllByTestId('bid-row').find((r) => r.textContent.includes('Signal Twp Fire'));
+    expect(signalRow.textContent).toContain('Early signal');
+    expect(signalRow.textContent).toContain('Not out yet');
+    expect(signalRow.textContent).not.toContain('No due date');
+    expect(rows().join()).toContain('Open FD');
+    fireEvent.change(screen.getByLabelText('Stage'), { target: { value: 'upcoming' } });
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toContain('Signal Twp Fire');
+    fireEvent.change(screen.getByLabelText('Stage'), { target: { value: 'open' } });
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]).toContain('Open FD');
+    fireEvent.change(screen.getByLabelText('Stage'), { target: { value: 'upcoming' } });
+    fireEvent.click(screen.getAllByTestId('bid-row')[0]);
+    expect(within(screen.getByRole('dialog', { name: /Signal Twp Fire/ })).getByText('Early signal: no bid yet')).toBeTruthy();
+  });
+
   describe('Sources window', () => {
     const open = async () => { render(<BidTracker />); fireEvent.click(screen.getByRole('button', { name: 'Sources' })); await screen.findByText('Public pages we watch'); await screen.findByText('Stark Twp Fire'); };
 
@@ -287,7 +309,7 @@ describe('FireBid Tracker', () => {
       fireEvent.change(win.getByLabelText('State'), { target: { value: 'PA' } });
       fireEvent.change(win.getByLabelText('County'), { target: { value: 'Beaver' } });
       fireEvent.click(win.getByText('Add page'));
-      await waitFor(() => expect(h.bids.addPage).toHaveBeenCalledWith({ name: 'Beaver Co', url: 'https://beaver.example/rfp', state: 'PA', county: 'Beaver' }));
+      await waitFor(() => expect(h.bids.addPage).toHaveBeenCalledWith({ name: 'Beaver Co', url: 'https://beaver.example/rfp', state: 'PA', county: 'Beaver', read_pdfs: false }));
     });
 
     it('checks, pauses, resumes and removes pages', async () => {
@@ -373,6 +395,32 @@ describe('FireBid Tracker', () => {
         h.bids.loadIgnoredSenders.mockResolvedValue([]);
         await open();
         expect(screen.queryByLabelText('Turned away')).toBeNull();
+      });
+    });
+
+    describe('meeting agenda PDFs', () => {
+      it('shows which watched pages read agenda PDFs and switches it on or off', async () => {
+        await open();
+        const on = screen.getByRole('button', { name: 'Read agenda PDFs for Stark Twp Fire' });
+        const off = screen.getByRole('button', { name: 'Read agenda PDFs for Old Page' });
+        expect(on.getAttribute('aria-pressed')).toBe('true');
+        expect(on.textContent).toBe('PDFs: on');
+        expect(off.getAttribute('aria-pressed')).toBe('false');
+        fireEvent.click(off);
+        await waitFor(() => expect(h.bids.updatePage).toHaveBeenCalledWith('p2', { read_pdfs: true }));
+        fireEvent.click(on);
+        await waitFor(() => expect(h.bids.updatePage).toHaveBeenCalledWith('p1', { read_pdfs: false }));
+      });
+
+      it('lets you add an agenda page with PDF reading on, and explains the cost', async () => {
+        await open();
+        const win = within(screen.getByRole('dialog', { name: 'Bid sources' }));
+        fireEvent.change(win.getByLabelText('Name *'), { target: { value: 'Marshall Co. Commission' } });
+        fireEvent.change(win.getByLabelText('Page address *'), { target: { value: 'https://marshall.example/agendas' } });
+        expect(win.getByText(/about three page-reads/)).toBeTruthy();
+        fireEvent.click(win.getByLabelText(/This is a meeting agenda or minutes page/));
+        fireEvent.click(win.getByText('Add page'));
+        await waitFor(() => expect(h.bids.addPage).toHaveBeenCalledWith({ name: 'Marshall Co. Commission', url: 'https://marshall.example/agendas', state: 'OH', county: null, read_pdfs: true }));
       });
     });
   });

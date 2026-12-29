@@ -1,5 +1,5 @@
 // Fictional leads so the board can be tried out. They are flagged as samples in the database, shown with a
-// "Sample" badge, and never included in the daily email digest. Remove them from the Add / Import window.
+// "Sample" badge, and never included in the daily email digest. One of them is an early signal from meeting minutes. Remove them from the Add / Import window.
 const plus = (days) => {
   const d = new Date();
   d.setDate(d.getDate() + days);
@@ -58,6 +58,12 @@ export const buildSampleLeads = () => [
     due_date: null, grant_funded: false, summary: 'Notice mentions a chassis remount; no county or due date was printed.',
     items: [{ item_name: 'Tanker chassis remount', quantity: 1, preferred_brands: [], nfpa_standards: ['NFPA 1901'] }],
     sources: [src('Newspaper legal notice', 'lakeview-remount')],
+  },
+  {
+    agency_name: 'Jefferson Township Fire Department', city: 'Steubenville', county: 'Jefferson', state: 'OH', solicitation_number: null, stage: 'upcoming',
+    due_date: null, grant_funded: false, summary: 'Trustees minutes: authorized the fire chief to advertise for bids on a replacement tanker (meeting two weeks ago). No bid is out yet.',
+    items: [{ item_name: 'Tanker (replacement)', quantity: 1, preferred_brands: [], nfpa_standards: ['NFPA 1901'] }],
+    sources: [src('Trustees meeting minutes (PDF)', 'jefferson-minutes')],
   },
   {
     agency_name: 'Franklin County Fire Consortium', city: 'Columbus', county: 'Franklin', state: 'OH', solicitation_number: 'SAMPLE-FCFC-9',

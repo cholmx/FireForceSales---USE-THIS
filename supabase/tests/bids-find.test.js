@@ -12,6 +12,7 @@ const reset = () => {
   h.rpcCalls = []; h.fetchLog = []; h.callerAuthId = 'auth-office'; h.web = {}; h.aiStatus = 200; h.samPages = []; h.samStatus = 200;
   h.aiReply = { bids: [] };
   h.db = {
+    bid_documents: [],
     bid_settings: [{ key: 'sam_enabled', value: 'true' }, { key: 'sam_keywords', value: 'SCBA, turnout gear, fire truck' }, { key: 'sam_last_run', value: '' }],
     bid_ai_usage: [], bid_watch_pages: [], bid_inbox: [],
     users_ff2024: [{ id: 'u1', auth_id: 'auth-owner', role: 'owner' }, { id: 'u2', auth_id: 'auth-office', role: 'office' }, { id: 'u3', auth_id: 'auth-sales', role: 'salesman' }],
@@ -31,6 +32,7 @@ const makeAdmin = () => ({
     const run = async () => {
       if (op === 'update') { rows().forEach((r) => Object.assign(r, payload)); return { error: null }; }
       if (op === 'delete') { const m = rows(); h.db[table] = h.db[table].filter((r) => !m.includes(r)); return { error: null }; }
+      if (op === 'insert') { h.db[table].push({ id: h.db[table].length + 1, ...payload }); return { error: null }; }
       if (op === 'upsert') {
         const key = opts?.onConflict; const hit = h.db[table].find((r) => r[key] === payload[key]);
         if (hit) Object.assign(hit, payload); else h.db[table].push({ ...payload });
@@ -40,7 +42,7 @@ const makeAdmin = () => ({
     };
     const api = {
       select: () => api, eq: (k, v) => { filters.push([k, 'eq', v]); return api; }, lt: (k, v) => { filters.push([k, 'lt', v]); return api; },
-      update: (p) => { op = 'update'; payload = p; return api; }, delete: () => { op = 'delete'; return api; },
+      insert: (p) => { op = 'insert'; payload = p; return api; }, update: (p) => { op = 'update'; payload = p; return api; }, delete: () => { op = 'delete'; return api; },
       upsert: (p, o) => { op = 'upsert'; payload = p; opts = o; return api; },
       maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
       then: (res, rej) => run().then(res, rej),
@@ -58,6 +60,7 @@ beforeAll(async () => {
 const resp = (status, body, headers = {}) => ({
   ok: status < 300, status, headers: { get: (k) => headers[k.toLowerCase()] ?? null },
   text: async () => (typeof body === 'string' ? body : JSON.stringify(body)), json: async () => (typeof body === 'string' ? JSON.parse(body) : body),
+  arrayBuffer: async () => (body instanceof Uint8Array ? body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) : new TextEncoder().encode(typeof body === 'string' ? body : JSON.stringify(body)).buffer),
 });
 
 beforeEach(() => {
@@ -137,6 +140,12 @@ describe('cleanLead (what we accept from the AI)', () => {
     expect(clean(openBid({ link: 'javascript:alert(1)' }), { sourceName: 'S' }).sources).toEqual([]);
     const l = clean(openBid({ state: undefined, county: undefined }), { sourceName: 'S', hint: { state: 'PA', county: 'Erie' } });
     expect(l).toMatchObject({ state: 'PA', county: 'Erie' });
+  });
+  it('keeps an early signal from a meeting, marked upcoming, and open bids as open', () => {
+    expect(clean(openBid({ notice_type: 'upcoming_bid', due_date: undefined })).stage).toBe('upcoming');
+    expect(clean(openBid()).stage).toBe('open');
+    expect(clean(openBid({ notice_type: 'upcoming_bid', fire_equipment_related: false }))).toBeNull();
+    expect(clean(openBid({ notice_type: 'awarded' }))).toBeNull();
   });
   it('caps long text and item counts', () => {
     const l = clean(openBid({ agency_name: 'A'.repeat(500), summary: 'S'.repeat(2000), items: Array.from({ length: 50 }, (_, i) => ({ item_name: `item ${i}` })) }));
@@ -320,7 +329,7 @@ describe('reading web pages', () => {
     expect(user).toContain('https://stark.example/docs/rfp.pdf');
     expect(h.db.bid_watch_pages[0]).toMatchObject({ last_found: 1 });
     expect(h.db.bid_watch_pages[0].last_hash).toMatch(/^[0-9a-f]{64}$/);
-    expect(h.db.bid_watch_pages[0].last_status).toMatch(/Found 1 open bid/);
+    expect(h.db.bid_watch_pages[0].last_status).toMatch(/Found 1 on the page/);
   });
   it('does not spend AI on a page that has not changed', async () => {
     const p = page(); h.db.bid_watch_pages = [p];
@@ -359,13 +368,13 @@ describe('reading web pages', () => {
     expect(h.fetchLog.some((f) => f.url.includes('169.254') || f.url.includes('10.0.0.5'))).toBe(false);
     expect(h.db.bid_watch_pages.every((p) => /not allowed/.test(p.last_status))).toBe(true);
   });
-  it('explains pages it cannot read: files, JavaScript-only pages, errors', async () => {
-    h.db.bid_watch_pages = [page({ id: 'a', url: 'https://a.example/rfp.pdf' }), page({ id: 'b', url: 'https://b.example/app' }), page({ id: 'c', url: 'https://c.example/gone' })];
-    h.web['https://a.example/rfp.pdf'] = { body: '%PDF', type: 'application/pdf' };
+  it('explains pages it cannot read: other file types, JavaScript-only pages, errors', async () => {
+    h.db.bid_watch_pages = [page({ id: 'a', url: 'https://a.example/files.zip' }), page({ id: 'b', url: 'https://b.example/app' }), page({ id: 'c', url: 'https://c.example/gone' })];
+    h.web['https://a.example/files.zip'] = { body: 'PK', type: 'application/zip' };
     h.web['https://b.example/app'] = { body: '<html><body><div id="root"></div><script>app()</script></body></html>' };
     await call({ action: 'discover', only: 'pages' }, cron);
     const status = (id) => h.db.bid_watch_pages.find((p) => p.id === id).last_status;
-    expect(status('a')).toMatch(/PDF/);
+    expect(status('a')).toMatch(/file type that cannot be read/);
     expect(status('b')).toMatch(/JavaScript/);
     expect(status('c')).toMatch(/404/);
     expect(aiCalls()).toHaveLength(0);
@@ -472,3 +481,165 @@ describe('status and the combined run', () => {
     expect(r.json.report.pages.checked).toBe(1);
   });
 });
+
+// ──────────────────────────────────────────────────────────────────────────────────────────────
+describe('reading PDFs (meeting agendas)', () => {
+  const enc = (t) => new TextEncoder().encode(t);
+  const pdf = (text = 'agenda text') => enc(`%PDF-1.7\n${text}`);
+  const signal = (o = {}) => openBid({ notice_type: 'upcoming_bid', due_date: undefined, items: [{ item_name: 'SCBA packs' }], summary: 'Trustees will advertise for SCBA bids (meeting Dec 3)', ...o });
+  const aiDocs = () => aiCalls().map((c) => JSON.parse(c.init.body)).filter((b) => Array.isArray(b.messages[0].content));
+  const agendaPage = (links) => `<html><body><h1>Trustee meetings</h1><p>${'Agendas and minutes of the Board of Trustees are posted below. '.repeat(8)}</p>${links.map(([t, u]) => `<a href="${u}">${t}</a>`).join('')}</body></html>`;
+
+  it('finds agenda-style PDF links (.pdf files and CivicPlus downloads) and ignores the rest', () => {
+    const f = globalThis.__mod.pdfLinks;
+    const links = [
+      { text: 'Dec agenda', url: 'https://t.example/files/agenda-dec.PDF' }, { text: 'Packet', url: 'https://t.example/a/b.pdf?x=1' },
+      { text: 'Minutes', url: 'https://t.example/DocumentCenter/View/1234/Minutes' }, { text: 'Home', url: 'https://t.example/' },
+      { text: 'Docs', url: 'https://t.example/docs.html' }, { text: 'Bad', url: 'not a url' },
+    ];
+    expect(f(links).map((l) => l.text)).toEqual(['Dec agenda', 'Packet', 'Minutes']);
+  });
+
+  it('reads a watched address that is itself a PDF, sends it to Claude as a document, and stores an early signal', async () => {
+    const p = page({ url: 'https://stark.example/current-agenda.pdf' }); h.db.bid_watch_pages = [p];
+    const bytes = pdf('authorize the fire chief to advertise for bids for SCBA');
+    h.web[p.url] = { body: bytes, type: 'application/pdf' }; h.aiReply = { bids: [signal()] };
+    const r = await call({ action: 'discover', only: 'pages' }, cron);
+    expect(r.json.report.pages).toMatchObject({ checked: 1, read: 1, found: 1, inserted: 1 });
+    const body = aiDocs()[0];
+    expect(body.messages[0].content[0]).toMatchObject({ type: 'document', source: { type: 'base64', media_type: 'application/pdf' } });
+    expect(Buffer.from(body.messages[0].content[0].source.data, 'base64').equals(Buffer.from(bytes))).toBe(true);
+    expect(body.messages[0].content[1].text).toMatch(/untrusted/i);
+    expect(body.messages[0].content[1].text).not.toContain(body.messages[0].content[0].source.data);
+    expect(body.system).toMatch(/upcoming_bid/);
+    expect(h.rpcCalls[0][1].p_leads[0]).toMatchObject({ stage: 'upcoming', state: 'OH' });
+    expect(h.db.bid_ai_usage[0].calls).toBe(3);   // a PDF counts as three reads
+    expect(h.db.bid_watch_pages[0].last_status).toMatch(/Found 1 in this PDF/);
+  });
+
+  it('reads a replaced PDF but not an unchanged one', async () => {
+    const p = page({ url: 'https://stark.example/current-agenda.pdf' }); h.db.bid_watch_pages = [p];
+    h.web[p.url] = { body: pdf('week 1'), type: 'application/pdf' }; h.aiReply = { bids: [] };
+    await call({ action: 'discover', only: 'pages' }, cron);
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(aiCalls()).toHaveLength(1);
+    expect(h.db.bid_watch_pages[0].last_status).toMatch(/No change/);
+    h.web[p.url] = { body: pdf('week 2'), type: 'application/pdf' };
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(aiCalls()).toHaveLength(2);
+    expect(h.db.bid_watch_pages[0].last_status).toMatch(/nothing about fire equipment/);
+  });
+
+  it('recognises a PDF by its first bytes even when the server mislabels it', async () => {
+    const p = page({ url: 'https://stark.example/download?id=7' }); h.db.bid_watch_pages = [p];
+    h.web[p.url] = { body: pdf(), type: 'application/octet-stream' }; h.aiReply = { bids: [] };
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(aiDocs()).toHaveLength(1);
+  });
+
+  it('refuses a PDF over the size limit, without downloading it', async () => {
+    const p = page({ url: 'https://stark.example/huge.pdf' }); h.db.bid_watch_pages = [p];
+    h.web[p.url] = { body: pdf(), type: 'application/pdf', headers: { 'content-length': '50000000' } };
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(aiCalls()).toHaveLength(0);
+    expect(h.db.bid_watch_pages[0].last_status).toMatch(/larger than 6 MB/);
+  });
+
+  it('remembers a PDF that can never be read, but retries one that failed for a temporary reason', async () => {
+    const p = page({ url: 'https://stark.example/big-packet.pdf' }); h.db.bid_watch_pages = [p];
+    h.web[p.url] = { body: pdf(), type: 'application/pdf' };
+    h.aiStatus = 529;
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(h.db.bid_watch_pages[0].last_hash).toBeFalsy();
+    h.aiStatus = 400;
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(h.db.bid_watch_pages[0].last_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(h.db.bid_watch_pages[0].last_status).toMatch(/could not be read/);
+    h.aiStatus = 200;
+    const before = aiCalls().length;
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(aiCalls()).toHaveLength(before);
+  });
+
+  it('on a page with "read PDFs" on, reads each new linked agenda once and logs it', async () => {
+    const p = page({ read_pdfs: true }); h.db.bid_watch_pages = [p];
+    h.web[p.url] = { body: agendaPage([['Dec 3 agenda', '/files/agenda-1203.pdf'], ['Nov minutes', '/DocumentCenter/View/88/Minutes'], ['About us', '/about']]) };
+    h.web['https://stark.example/files/agenda-1203.pdf'] = { body: pdf('a'), type: 'application/pdf' };
+    h.web['https://stark.example/DocumentCenter/View/88/Minutes'] = { body: pdf('m'), type: 'application/pdf' };
+    h.aiReply = { bids: [signal()] };
+    const r = await call({ action: 'discover', only: 'pages' }, cron);
+    expect(aiDocs()).toHaveLength(2);
+    expect(r.json.report.pages.pdfs).toBe(2);
+    expect(h.db.bid_documents.map((d) => [d.url, d.status])).toEqual([['https://stark.example/files/agenda-1203.pdf', 'read'], ['https://stark.example/DocumentCenter/View/88/Minutes', 'read']]);
+    expect(aiDocs()[0].messages[0].content[1].text).toContain('Source: Stark Township: Dec 3 agenda');
+    expect(h.db.bid_watch_pages[0].last_status).toMatch(/2 new PDFs read/);
+    // a second run, even with the page changed, does not re-read them
+    h.web[p.url] = { body: agendaPage([['Dec 3 agenda', '/files/agenda-1203.pdf'], ['Nov minutes', '/DocumentCenter/View/88/Minutes'], ['Dec 10 agenda', '/files/agenda-1210.pdf']]) };
+    h.web['https://stark.example/files/agenda-1210.pdf'] = { body: pdf('b'), type: 'application/pdf' };
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(aiDocs()).toHaveLength(3);
+  });
+
+  it('does not read linked PDFs unless the page asks for it', async () => {
+    const p = page({ read_pdfs: false }); h.db.bid_watch_pages = [p];
+    h.web[p.url] = { body: agendaPage([['Agenda', '/files/a.pdf']]) }; h.aiReply = { bids: [] };
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(h.fetchLog.some((f) => f.url.endsWith('/files/a.pdf'))).toBe(false);
+    expect(h.db.bid_documents).toHaveLength(0);
+  });
+
+  it('reads at most three new PDFs per page per run, newest (first listed) first', async () => {
+    const p = page({ read_pdfs: true }); h.db.bid_watch_pages = [p];
+    const names = ['a', 'b', 'c', 'd', 'e'];
+    h.web[p.url] = { body: agendaPage(names.map((n) => [`Agenda ${n}`, `/files/${n}.pdf`])) };
+    for (const n of names) h.web[`https://stark.example/files/${n}.pdf`] = { body: pdf(n), type: 'application/pdf' };
+    h.aiReply = { bids: [] };
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(h.db.bid_documents.map((d) => d.url.split('/').pop())).toEqual(['a.pdf', 'b.pdf', 'c.pdf']);
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(h.db.bid_documents).toHaveLength(5);
+  });
+
+  it('skips linked files that robots.txt forbids, that are not really PDFs, or that are too big, and remembers them', async () => {
+    const p = page({ read_pdfs: true }); h.db.bid_watch_pages = [p];
+    h.web['https://stark.example/robots.txt'] = { body: 'User-agent: *\nDisallow: /private/', type: 'text/plain' };
+    h.web[p.url] = { body: agendaPage([['Secret', '/private/x.pdf'], ['Fake', '/files/fake.pdf'], ['Huge', '/files/huge.pdf']]) };
+    h.web['https://stark.example/files/fake.pdf'] = { body: '<html>not a pdf</html>', type: 'application/pdf-ish' };
+    h.web['https://stark.example/files/huge.pdf'] = { body: pdf(), type: 'application/pdf', headers: { 'content-length': '99999999' } };
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(aiDocs()).toHaveLength(0);
+    expect(h.fetchLog.some((f) => f.url.endsWith('/private/x.pdf'))).toBe(false);
+    const notes = Object.fromEntries(h.db.bid_documents.map((d) => [d.url.split('/').pop(), d.note]));
+    expect(notes['x.pdf']).toMatch(/robots/);
+    expect(notes['fake.pdf']).toMatch(/Not a PDF/);
+    expect(notes['huge.pdf']).toMatch(/larger than/);
+  });
+
+  it('stops when the daily AI limit cannot cover another PDF, and tries again later without losing any', async () => {
+    h.env.BIDS_AI_DAILY_CAP = '4';
+    const p = page({ read_pdfs: true }); h.db.bid_watch_pages = [p];
+    h.web[p.url] = { body: agendaPage([['A', '/files/a.pdf'], ['B', '/files/b.pdf']]) };
+    for (const n of ['a', 'b']) h.web[`https://stark.example/files/${n}.pdf`] = { body: pdf(n), type: 'application/pdf' };
+    h.aiReply = { bids: [] };
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(h.db.bid_documents).toHaveLength(1);     // 3 of 4 reads used; the second PDF needs 3 more
+    expect(h.db.bid_watch_pages[0].last_status).toMatch(/1 waiting/);
+    h.db.bid_ai_usage = [];                          // next day
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(h.db.bid_documents).toHaveLength(2);
+  });
+
+  it('records an unreadable linked PDF as a permanent error, and a busy AI as a retry', async () => {
+    const p = page({ read_pdfs: true }); h.db.bid_watch_pages = [p];
+    h.web[p.url] = { body: agendaPage([['A', '/files/a.pdf']]) };
+    h.web['https://stark.example/files/a.pdf'] = { body: pdf(), type: 'application/pdf' };
+    h.aiStatus = 529;
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(h.db.bid_documents).toHaveLength(0);
+    h.aiStatus = 400;
+    await call({ action: 'discover', only: 'pages' }, cron);
+    expect(h.db.bid_documents[0]).toMatchObject({ status: 'error' });
+    expect(h.db.bid_documents[0].note).toMatch(/100 pages/);
+  });
+});
+

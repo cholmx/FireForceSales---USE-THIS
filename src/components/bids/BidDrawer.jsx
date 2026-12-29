@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { STATUSES, STATE_NAMES, dueInfo, safeUrl, nfpaOf, brandsOf } from './bidUtils';
+import { STATUSES, STATE_NAMES, dueInfo, safeUrl, nfpaOf, brandsOf, isSignal } from './bidUtils';
 
 export const STATUS_STYLES = {
   New: 'bg-blue-50 text-blue-700 border-blue-200',
@@ -49,6 +49,7 @@ const BidDrawer = ({ lead, area, today, isOffice, onClose, onStatus, onSaveNotes
             <p className="text-xs text-gray-500 mt-1">{where}</p>
             <div className="flex flex-wrap gap-1.5 mt-2">
               {lead.is_sample && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded border border-gray-300 text-gray-600">Sample</span>}
+              {isSignal(lead) && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded border border-blue-300 bg-blue-50 text-blue-700">Early signal: no bid yet</span>}
               {lead.grant_funded && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded border border-emerald-300 bg-emerald-50 text-emerald-700">Grant funded</span>}
               {area === 'unknown' && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded border border-amber-300 bg-amber-50 text-amber-800">County not confirmed</span>}
               {area === 'outside' && <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-0.5 rounded border border-gray-300 bg-gray-50 text-gray-600">Outside service area</span>}

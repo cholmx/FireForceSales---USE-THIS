@@ -25,6 +25,7 @@ const LEGACY_DOMAIN = '@fireforce.local';
 const MAX_FEED_BYTES = 2_000_000;
 const IMPORT_CHUNK = 500;
 const MAX_DIGEST_LEADS = 40;
+const MAX_DIGEST_SIGNALS = 20;
 
 const esc = (s: unknown) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -119,8 +120,12 @@ async function sendBatch(mails: Mail[]): Promise<{ ok: true } | { ok: false; err
 type Lead = {
   id: string; agency_name: string; city: string | null; county: string | null; state: string; solicitation_number: string | null;
   due_date: string | null; grant_funded: boolean; status: string; summary: string; items: any[]; sources: any[];
-  categories: string[]; first_seen_at: string;
+  categories: string[]; first_seen_at: string; stage?: string; stage_changed_at?: string;
 };
+
+const isSignal = (l: Lead) => l.stage === 'upcoming';
+// A lead is news when it first appeared, or when an early signal later became a real bid
+const newestAt = (l: Lead) => Math.max(Date.parse(l.first_seen_at) || 0, Date.parse(l.stage_changed_at ?? '') || 0);
 
 const SERVICE_STATES = ['OH', 'PA', 'WV'];
 const areaOf = (l: Lead, counties: Set<string>) =>
@@ -138,19 +143,22 @@ function leadBlock(l: Lead, area: string, today: string) {
   const where = [l.city, l.county ? `${l.county} County` : null, l.state].filter(Boolean).join(', ');
   const items = (l.items ?? []).slice(0, 5).map((i) => `${i.item_name ?? ''}${i.quantity ? ` ×${i.quantity}` : ''}`).filter(Boolean).join('; ');
   const links = (l.sources ?? []).map((s) => ({ label: s.source || 'Source', url: httpOnly(s.url) })).filter((s) => s.url);
-  const urgent = (() => { const d = daysUntil(l.due_date, today); return d !== null && d >= 0 && d <= 7; })();
+  const signal = isSignal(l);
+  const urgent = !signal && (() => { const d = daysUntil(l.due_date, today); return d !== null && d >= 0 && d <= 7; })();
   const html = `<tr><td style="padding:12px 0;border-bottom:1px solid #e5e7eb">
 <div style="font-size:14px;font-weight:700">${esc(l.agency_name)}${l.grant_funded ? ' <span style="font-size:10px;background:#E8F5EC;color:#15803D;padding:2px 6px;border-radius:99px;vertical-align:middle">GRANT</span>' : ''}</div>
 <div style="font-size:12px;color:#6b7280">${esc(where)}${area === 'unknown' ? ' · county not confirmed' : ''}${l.solicitation_number ? ` · #${esc(l.solicitation_number)}` : ''}</div>
-<div style="font-size:12px;margin-top:4px;${urgent ? 'color:#B91C1C;font-weight:700' : ''}">Due: ${esc(fmtDue(l.due_date, today))}</div>
-${items ? `<div style="font-size:12px;margin-top:4px">${esc(items)}</div>` : l.summary ? `<div style="font-size:12px;margin-top:4px">${esc(l.summary.slice(0, 200))}</div>` : ''}
+${signal
+    ? '<div style="font-size:12px;margin-top:4px;color:#1D4ED8;font-weight:700">Early signal: no bid is out yet</div>' + (l.summary ? `<div style="font-size:12px;margin-top:4px">${esc(l.summary.slice(0, 300))}</div>` : '')
+    : `<div style="font-size:12px;margin-top:4px;${urgent ? 'color:#B91C1C;font-weight:700' : ''}">Due: ${esc(fmtDue(l.due_date, today))}</div>`}
+${signal ? (items ? `<div style="font-size:12px;margin-top:4px">${esc(items)}</div>` : '') : items ? `<div style="font-size:12px;margin-top:4px">${esc(items)}</div>` : l.summary ? `<div style="font-size:12px;margin-top:4px">${esc(l.summary.slice(0, 200))}</div>` : ''}
 ${links.length ? `<div style="font-size:12px;margin-top:6px">${links.map((s) => `<a href="${esc(s.url)}" style="color:#C81E1E">${esc(s.label)}</a>`).join(' · ')}</div>` : ''}
 </td></tr>`;
-  const text = `- ${l.agency_name} (${where})${l.solicitation_number ? ` #${l.solicitation_number}` : ''}\n  Due: ${fmtDue(l.due_date, today)}${items ? `\n  ${items}` : ''}${links.length ? `\n  ${links.map((s) => s.url).join('\n  ')}` : ''}`;
+  const text = `- ${l.agency_name} (${where})${l.solicitation_number ? ` #${l.solicitation_number}` : ''}\n  ${signal ? `Early signal: no bid is out yet${l.summary ? ` - ${l.summary.slice(0, 300)}` : ''}` : `Due: ${fmtDue(l.due_date, today)}`}${items ? `\n  ${items}` : ''}${links.length ? `\n  ${links.map((s) => s.url).join('\n  ')}` : ''}`;
   return { html, text };
 }
 
-function buildDigest(fresh: Lead[], soon: Lead[], counties: Set<string>, today: string, appLink: string, extraFresh: number) {
+function buildDigest(fresh: Lead[], signals: Lead[], soon: Lead[], counties: Set<string>, today: string, appLink: string, extraFresh: number, extraSignals: number) {
   const section = (title: string, leads: Lead[]) => {
     if (!leads.length) return { html: '', text: '' };
     const byState = new Map<string, Lead[]>();
@@ -166,18 +174,20 @@ function buildDigest(fresh: Lead[], soon: Lead[], counties: Set<string>, today: 
     return { html, text };
   };
   const a = section(`New bids (${fresh.length + extraFresh})`, fresh);
+  const sg = section(`Early signals from meetings (${signals.length + extraSignals})`, signals);
   const b = section(`Due within 7 days (${soon.length})`, soon);
+  const moreSignals = extraSignals > 0 ? `<p style="font-size:12px;color:#6b7280">…and ${extraSignals} more early signals in the app.</p>` : '';
   const more = extraFresh > 0 ? `<p style="font-size:12px;color:#6b7280">…and ${extraFresh} more new bids in the app.</p>` : '';
   const html = `<!doctype html><html><body style="margin:0;padding:24px;background:#f3f4f6;font-family:Arial,Helvetica,sans-serif;color:#111827">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">
 <table role="presentation" width="560" cellspacing="0" cellpadding="0" style="max-width:560px;background:#fff;border-radius:10px;border-top:4px solid #C81E1E"><tr><td style="padding:26px 30px">
 <div style="font-size:20px;font-weight:800">FIRE FORCE · Bid digest</div>
 <div style="font-size:12px;color:#6b7280">${esc(new Date(`${today}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }))}</div>
-${a.html}${more}${b.html}
+${a.html}${more}${sg.html}${moreSignals}${b.html}
 <p style="margin:24px 0 0"><a href="${esc(appLink)}" style="display:inline-block;background:#C81E1E;color:#fff;text-decoration:none;font-weight:700;font-size:13px;padding:10px 18px;border-radius:8px">Open the Bids board</a></p>
 <p style="font-size:11px;color:#9ca3af;margin:14px 0 0">Counties served: 26 in Ohio, 11 in Pennsylvania, 5 in West Virginia. Bids whose county isn't listed are marked "county not confirmed".</p>
 </td></tr></table></td></tr></table></body></html>`;
-  const text = `FIRE FORCE BID DIGEST\n${a.text}${extraFresh > 0 ? `\n...and ${extraFresh} more new bids in the app.\n` : ''}${b.text}\nOpen the Bids board: ${appLink}`;
+  const text = `FIRE FORCE BID DIGEST\n${a.text}${extraFresh > 0 ? `\n...and ${extraFresh} more new bids in the app.\n` : ''}${sg.text}${extraSignals > 0 ? `\n...and ${extraSignals} more early signals in the app.\n` : ''}${b.text}\nOpen the Bids board: ${appLink}`;
   return { html, text };
 }
 
@@ -267,12 +277,15 @@ Deno.serve(async (req) => {
 
     const inArea = (leadRows as Lead[] ?? []).filter((l) => areaOf(l, counties) !== 'outside' && l.status !== 'Passed');
     const byDue = (a: Lead, b: Lead) => (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999');
-    const freshAll = inArea.filter((l) => Date.parse(l.first_seen_at) > lastSent).sort(byDue);
+    const freshAll = inArea.filter((l) => newestAt(l) > lastSent).sort(byDue);
+    const freshOpenAll = freshAll.filter((l) => !isSignal(l));
+    const freshSignalsAll = freshAll.filter(isSignal);
     const freshIds = new Set(freshAll.map((l) => l.id));
     const soon = inArea
-      .filter((l) => !freshIds.has(l.id) && (l.status === 'New' || l.status === 'Reviewing') && (daysUntil(l.due_date, today) ?? -1) >= 0 && (daysUntil(l.due_date, today) ?? 99) <= 7)
+      .filter((l) => !isSignal(l) && !freshIds.has(l.id) && (l.status === 'New' || l.status === 'Reviewing') && (daysUntil(l.due_date, today) ?? -1) >= 0 && (daysUntil(l.due_date, today) ?? 99) <= 7)
       .sort(byDue);
-    const fresh = freshAll.slice(0, MAX_DIGEST_LEADS);
+    const fresh = freshOpenAll.slice(0, MAX_DIGEST_LEADS);
+    const signals = freshSignalsAll.slice(0, MAX_DIGEST_SIGNALS);
     if (!freshAll.length && !soon.length) return json({ ok: true, feed, digest: { sent: false, reason: 'Nothing new and nothing due soon.' } });
 
     const recipients = [...new Set((userRows ?? [])
@@ -281,13 +294,13 @@ Deno.serve(async (req) => {
     if (!recipients.length) return json({ ok: false, feed, digest: { sent: false, error: 'No one has a real email address to send to.' } }, 200);
 
     const appLink = origin ? `${origin}/bids` : '';
-    const built = buildDigest(fresh, soon, counties, today, appLink || '#', freshAll.length - fresh.length);
-    const subject = `Fire Force bids: ${freshAll.length} new${soon.length ? `, ${soon.length} due soon` : ''} (${today})`;
+    const built = buildDigest(fresh, signals, soon, counties, today, appLink || '#', freshOpenAll.length - fresh.length, freshSignalsAll.length - signals.length);
+    const subject = `Fire Force bids: ${freshOpenAll.length} new${freshSignalsAll.length ? `, ${freshSignalsAll.length} early signal${freshSignalsAll.length === 1 ? '' : 's'}` : ''}${soon.length ? `, ${soon.length} due soon` : ''} (${today})`;
     const sent = await sendBatch(recipients.map((to) => ({ to, subject, html: built.html, text: built.text })));
     if (!sent.ok) return json({ ok: false, feed, digest: { sent: false, error: sent.error } }, 200);
 
     await admin.from('bid_digests').insert({ leads: freshAll.length, recipients: recipients.length, triggered_by: isCron ? 'schedule' : 'manual' });
-    return json({ ok: true, feed, digest: { sent: true, newLeads: freshAll.length, dueSoon: soon.length, recipients: recipients.length } });
+    return json({ ok: true, feed, digest: { sent: true, newLeads: freshAll.length, earlySignals: freshSignalsAll.length, dueSoon: soon.length, recipients: recipients.length } });
   } catch (e) {
     return json({ error: String(e) }, 500);
   }
