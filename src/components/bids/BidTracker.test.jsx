@@ -32,6 +32,10 @@ const makeBids = (leads, over = {}) => ({
     { id: 'p1', name: 'Stark Twp Fire', url: 'https://stark.example/bids', state: 'OH', county: 'Stark', active: true, last_checked_at: '2026-11-19T12:00:00Z', last_status: 'Found 1 open bid (1 new, 0 already known)' },
     { id: 'p2', name: 'Old Page', url: 'https://old.example', state: 'PA', county: null, active: false, last_checked_at: null, last_status: null },
   ]),
+  loadIgnoredSenders: vi.fn().mockResolvedValue([
+    { id: 9, received_at: '2026-11-20T09:00:00Z', sender: 'alerts@newspaper.example', subject: 'Legal notices: Stark County' },
+    { id: 8, received_at: '2026-11-20T08:00:00Z', sender: 'someone@gmail.com', subject: 'Fwd: bids' },
+  ]),
   loadInbox: vi.fn().mockResolvedValue([{ id: 1, received_at: '2026-11-19T10:00:00Z', sender: 'alerts@bidnet.example', subject: 'New fire bids', status: 'processed', leads_found: 2, note: '' }]),
   refreshFeed: vi.fn().mockResolvedValue({ feed: { ok: true, inserted: 2, merged: 1 } }), runDaily: vi.fn(), ...over,
 });
@@ -309,7 +313,7 @@ describe('FireBid Tracker', () => {
     it('saves SAM.gov and email settings', async () => {
       await open();
       fireEvent.click(screen.getByLabelText('Check SAM.gov every day'));
-      fireEvent.change(screen.getByLabelText(/Keywords/), { target: { value: ' SCBA, hose ' } });
+      fireEvent.change(screen.getByLabelText(/Keywords \(comma separated\)/), { target: { value: ' SCBA, hose ' } });
       fireEvent.change(screen.getByLabelText(/Alert address/), { target: { value: 'bids@fforcesales.com' } });
       fireEvent.change(screen.getByLabelText(/Allowed senders/), { target: { value: 'bidnet.com, boss@example.com' } });
       fireEvent.click(screen.getByText('Save settings'));
@@ -331,6 +335,45 @@ describe('FireBid Tracker', () => {
       h.bids.runDiscovery.mockRejectedValueOnce(new Error('Only office staff can do that'));
       fireEvent.click(screen.getByText('Look for bids now'));
       expect(await screen.findByText(/Only office staff can do that/)).toBeTruthy();
+    });
+
+    describe('local news setup', () => {
+      it('shows the three statewide notice sites with links, copy-ready keywords and each state\'s counties', async () => {
+        await open();
+        const portals = screen.getAllByTestId('news-portal');
+        expect(portals).toHaveLength(3);
+        expect(portals.map((p) => p.querySelector('a').getAttribute('href'))).toEqual(['https://publicnoticesohio.com', 'https://publicnoticepa.com', 'https://wvlegals.com']);
+        expect(within(portals[0]).getByLabelText(/Counties \(2\)/).value).toBe('Columbiana, Stark');
+        expect(within(portals[1]).getByLabelText(/Counties \(1\)/).value).toBe('Erie');
+        expect(screen.getByLabelText('Keywords for every saved search').value).toMatch(/SCBA.*turnout gear/);
+      });
+
+      it('tells you to set the alert address first, then shows it', async () => {
+        await open();
+        expect(screen.getByText(/Step 1 first: no alert address is set yet/)).toBeTruthy();
+        fireEvent.change(screen.getByLabelText(/Alert address/), { target: { value: 'bids@fforcesales.com' } });
+        expect(screen.getByTestId('alert-address').textContent).toBe('bids@fforcesales.com');
+        expect(screen.queryByText(/Step 1 first/)).toBeNull();
+      });
+
+      it('lists turned-away senders and allows one with a click: a company domain, but only the exact address for free mail', async () => {
+        await open();
+        const rows = await screen.findAllByTestId('ignored-row');
+        expect(rows).toHaveLength(2);
+        expect(within(rows[0]).getByText('Allow newspaper.example')).toBeTruthy();
+        expect(within(rows[1]).getByText('Allow someone@gmail.com')).toBeTruthy();   // never the whole of gmail.com
+        fireEvent.change(screen.getByLabelText(/Allowed senders/), { target: { value: 'bidnet.com' } });
+        fireEvent.click(within(rows[0]).getByText('Allow newspaper.example'));
+        await waitFor(() => expect(h.bids.saveSettings).toHaveBeenCalledWith({ email_senders: 'bidnet.com, newspaper.example' }));
+        expect(await screen.findByText(/Now reading mail from newspaper.example/)).toBeTruthy();
+        expect(screen.getByLabelText(/Allowed senders/).value).toBe('bidnet.com, newspaper.example');
+      });
+
+      it('shows no turned-away list when nothing was turned away', async () => {
+        h.bids.loadIgnoredSenders.mockResolvedValue([]);
+        await open();
+        expect(screen.queryByLabelText('Turned away')).toBeNull();
+      });
     });
   });
 });

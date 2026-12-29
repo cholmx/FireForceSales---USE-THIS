@@ -170,6 +170,18 @@ Setup:
      address with the header `x-inbound-secret: <INBOUND_EMAIL_SECRET>`.
 6. The scheduled workflow (`.github/workflows/bids-daily.yml`) now runs *find, then digest*. Run it once from the Actions tab and read the results.
 
+**Local newspapers: the simple way.** Each state's newspaper association runs one site that gathers legal notices from newspapers across the
+state: [Public Notices Ohio](https://publicnoticesohio.com), [Public Notice PA](https://publicnoticepa.com) and [WV Legals](https://wvlegals.com).
+Together they cover all 42 counties, so there is no need to list individual newspaper pages. Bids -> Sources -> **Local news** walks through it:
+
+1. Set the **alert address** (Alert emails section).
+2. On each of the three sites make a free account, save a search with the keywords and counties the screen shows (both have a Copy button),
+   and choose a daily email alert to that address. Some features (Ohio's custom alerts in particular) may be paid; check when you sign up.
+3. The first alert from each site is turned away because its sender isn't listed yet. It appears under **Turned away**: click **Allow** once.
+   From then on that sender is read every morning. (The turned-away email itself isn't kept, only who sent it and the subject.)
+
+Not every local paper posts to its state site, so an occasional notice you spot yourself can be pasted in with *Add / Import -> Paste a notice*.
+
 Not covered: scraping paid portals (BidNet, OhioBuys and similar generally forbid it; use their alert emails instead), and PDFs or pages that only
 render with JavaScript.
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { STATE_NAMES, SERVICE_STATES, safeUrl } from './bidUtils';
+import { STATE_NAMES, SERVICE_STATES, safeUrl, NEWS_PORTALS, ALERT_KEYWORDS, countiesFor, allowRuleFor, addAllowedSender } from './bidUtils';
 
 const input = 'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-red-500 focus:border-transparent';
 const label = 'block text-xs font-semibold text-gray-600 mb-1';
@@ -10,6 +10,22 @@ const Dot = ({ ok, children }) => (
     <span aria-hidden="true" className={`w-2 h-2 rounded-full ${ok ? 'bg-emerald-500' : 'bg-amber-500'}`} />{children}
   </span>
 );
+
+const CopyBox = ({ id, label: text, value }) => {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(value); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* the text is selectable anyway */ }
+  };
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-1">
+        <label htmlFor={id} className="text-xs font-semibold text-gray-600">{text}</label>
+        <button type="button" onClick={copy} className="text-xs font-semibold text-red-700 hover:underline">{copied ? 'Copied' : 'Copy'}</button>
+      </div>
+      <textarea id={id} readOnly rows={2} value={value} onFocus={(e) => e.target.select()} className="w-full px-3 py-2 border border-gray-200 bg-gray-50 rounded-lg text-xs" />
+    </div>
+  );
+};
 
 const summarize = (r) => {
   const bits = [];
@@ -24,6 +40,7 @@ const SourcesModal = ({ bids, onClose }) => {
   const [status, setStatus] = useState(null);
   const [pages, setPages] = useState([]);
   const [inbox, setInbox] = useState([]);
+  const [ignored, setIgnored] = useState([]);
   const [form, setForm] = useState(EMPTY);
   const [sam, setSam] = useState({ enabled: bids.settings.sam_enabled !== 'false', keywords: bids.settings.sam_keywords ?? '' });
   const [mail, setMail] = useState({ address: bids.settings.inbound_address ?? '', senders: bids.settings.email_senders ?? '' });
@@ -31,10 +48,11 @@ const SourcesModal = ({ bids, onClose }) => {
   const [msg, setMsg] = useState(null);
 
   const refresh = useCallback(async () => {
-    const [st, pg, ib] = await Promise.allSettled([bids.getFinderStatus(), bids.loadPages(), bids.loadInbox()]);
+    const [st, pg, ib, ig] = await Promise.allSettled([bids.getFinderStatus(), bids.loadPages(), bids.loadInbox(), bids.loadIgnoredSenders()]);
     if (st.status === 'fulfilled') setStatus(st.value); else setStatus({ error: st.reason?.message || 'Could not reach the finder.' });
     if (pg.status === 'fulfilled') setPages(pg.value);
     if (ib.status === 'fulfilled') setInbox(ib.value);
+    if (ig.status === 'fulfilled') setIgnored(ig.value);
   }, [bids]);
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -50,6 +68,13 @@ const SourcesModal = ({ bids, onClose }) => {
     if (!safeUrl(form.url.trim())) return setMsg({ ok: false, text: 'The link must start with http:// or https://' });
     const r = await run('add', () => bids.addPage({ name: form.name.trim(), url: form.url.trim(), state: form.state, county: form.county.trim() || null }), () => 'Page added. It is read on the next daily run, or click Check now.');
     if (r !== undefined) setForm(EMPTY);
+  };
+  const allowSender = (sender) => {
+    const rule = allowRuleFor(sender);
+    if (!rule) return;
+    const senders = addAllowedSender(mail.senders, rule);
+    return run(`allow${sender}`, async () => { await bids.saveSettings({ email_senders: senders }); setMail((m) => ({ ...m, senders })); },
+      () => `Now reading mail from ${rule}. The email that was turned away wasn't saved; the next alert from them will be.`);
   };
   const saveSettings = () => run('save', () => bids.saveSettings({
     sam_enabled: sam.enabled, sam_keywords: sam.keywords.trim(), inbound_address: mail.address.trim(), email_senders: mail.senders.trim(),
@@ -81,6 +106,33 @@ const SourcesModal = ({ bids, onClose }) => {
             <button onClick={() => run('discover', bids.runDiscovery, summarize)} disabled={!!busy} className="ml-auto px-3 py-1.5 bg-gray-900 text-white rounded-lg text-xs font-semibold disabled:opacity-60">
               {busy === 'discover' ? 'Looking…' : 'Look for bids now'}
             </button>
+          </section>
+
+          {/* Local news */}
+          <section aria-label="Local news">
+            <h4 className="text-sm font-bold text-gray-900">Local news (public notices)</h4>
+            <p className="text-xs text-gray-500 mt-1 mb-3">Fire departments often only publish a bid as a legal notice in the county paper. Each state's newspaper association runs one website that gathers those notices from newspapers across the state, so three sites cover all 42 counties. The simplest and safest way to watch them is their own email alerts, sent to the address below. No scraping, nothing to keep up to date.</p>
+            <ol className="text-xs text-gray-700 list-decimal pl-5 space-y-1 mb-4">
+              <li>Set the <strong>alert address</strong> in the Alert emails section below (an address on your domain that reaches this app).</li>
+              <li>On each site below, create a free account and save a search with the keywords and counties shown, and choose a daily email alert to that address.</li>
+              <li>The first alert from each site will show up under <strong>Turned away</strong> in the Alert emails section. Click <strong>Allow</strong> once, and from then on it is read every morning.</li>
+            </ol>
+            {!mail.address.trim() && <p role="note" className="text-xs text-amber-700 mb-3">Step 1 first: no alert address is set yet.</p>}
+            {mail.address.trim() && <p className="text-xs text-gray-700 mb-3">Send the alerts to: <strong data-testid="alert-address">{mail.address.trim()}</strong></p>}
+            <div className="mb-4"><CopyBox id="news-keywords" label="Keywords for every saved search" value={ALERT_KEYWORDS.join(', ')} /></div>
+            <div className="grid md:grid-cols-3 gap-3">
+              {NEWS_PORTALS.map((p) => (
+                <div key={p.state} data-testid="news-portal" className="border border-gray-200 rounded-lg p-3 space-y-2">
+                  <div>
+                    <a href={p.url} target="_blank" rel="noopener noreferrer" className="text-sm font-bold text-red-700 hover:underline">{p.name}</a>
+                    <div className="text-[11px] text-gray-500">{STATE_NAMES[p.state]} · {p.owner}</div>
+                  </div>
+                  <p className="text-xs text-gray-600">{p.note}</p>
+                  <CopyBox id={`news-counties-${p.state}`} label={`Counties (${countiesFor(bids.counties, p.state).length})`} value={countiesFor(bids.counties, p.state).join(', ')} />
+                </div>
+              ))}
+            </div>
+            <p className="text-xs text-gray-500 mt-3">Not every local paper posts to its state site, and the sites' features and prices can change, so check what each one offers when you sign up. A notice you spot yourself can always be pasted in with <em>Add / Import → Paste a notice</em>.</p>
           </section>
 
           {/* Pages */}
@@ -142,6 +194,19 @@ const SourcesModal = ({ bids, onClose }) => {
               <div><label className={label} htmlFor="m-senders">Allowed senders (domains or addresses, comma separated)</label><input id="m-senders" className={input} value={mail.senders} onChange={(e) => setMail((m) => ({ ...m, senders: e.target.value }))} placeholder="bidnet.com, you@example.com" /></div>
             </div>
             {!mail.senders.trim() && <p className="text-xs text-amber-700 mt-2">No senders listed, so no alert emails are accepted yet.</p>}
+            {ignored.length > 0 && (
+              <div className="mt-3" aria-label="Turned away">
+                <div className="text-xs font-semibold text-gray-700 mb-1">Turned away (sender not on the list yet)</div>
+                <ul className="text-xs text-gray-600 divide-y divide-gray-100 border border-amber-200 bg-amber-50 rounded-lg">
+                  {ignored.map((m) => (
+                    <li key={m.sender} data-testid="ignored-row" className="px-3 py-2 flex items-center justify-between gap-3">
+                      <span className="truncate">{m.sender} <span className="text-gray-400">· {m.subject || '(no subject)'}</span></span>
+                      {allowRuleFor(m.sender) && <button onClick={() => allowSender(m.sender)} disabled={!!busy} className="font-semibold text-red-700 hover:underline whitespace-nowrap">Allow {allowRuleFor(m.sender)}</button>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             {inbox.length > 0 && (
               <ul className="mt-3 text-xs text-gray-600 divide-y divide-gray-100 border border-gray-200 rounded-lg" aria-label="Recent alert emails">
                 {inbox.map((m) => <li key={m.id} className="px-3 py-2 flex justify-between gap-3"><span className="truncate">{m.subject || '(no subject)'} <span className="text-gray-400">· {m.sender}</span></span><span className="whitespace-nowrap">{m.status}{m.status === 'processed' ? ` · ${m.leads_found} bid${m.leads_found === 1 ? '' : 's'}` : ''}</span></li>)}

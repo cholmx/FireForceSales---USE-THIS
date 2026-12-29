@@ -121,11 +121,24 @@ Deno.serve(async (req) => {
     // ── allow-list, daily cap, duplicate check ────────────────────────────────
     const { data: settingRows } = await admin.from('bid_settings').select('key, value');
     const allowList = (settingRows ?? []).find((r: { key: string }) => r.key === 'email_senders')?.value ?? '';
-    if (!senderAllowed(mail.from, allowList)) return json({ ok: true, accepted: false, reason: 'Sender is not on the allowed list.' });
 
     const startOfDay = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
     const { data: todays } = await admin.from('bid_inbox').select('id').gte('received_at', startOfDay);
-    if ((todays ?? []).length >= MAX_PER_DAY) return json({ ok: true, accepted: false, reason: 'Daily limit of stored emails reached.' });
+    const full = (todays ?? []).length >= MAX_PER_DAY;
+
+    if (!senderAllowed(mail.from, allowList)) {
+      // Remember who we turned away (sender + subject only, never the body) so the Sources screen can offer "Allow".
+      // At most one line per sender per day, and never past the daily cap.
+      if (!full && mail.from.includes('@')) {
+        const since = new Date(Date.now() - 86_400_000).toISOString();
+        const { data: recent } = await admin.from('bid_inbox').select('id').eq('status', 'ignored').eq('sender', mail.from.slice(0, 200)).gte('received_at', since);
+        if (!(recent ?? []).length) {
+          await admin.from('bid_inbox').insert({ sender: mail.from.slice(0, 200), subject: mail.subject.slice(0, 300), body: null, status: 'ignored', note: 'Sender is not on the allowed list' });
+        }
+      }
+      return json({ ok: true, accepted: false, reason: 'Sender is not on the allowed list.' });
+    }
+    if (full) return json({ ok: true, accepted: false, reason: 'Daily limit of stored emails reached.' });
 
     const { error } = await admin.from('bid_inbox').insert({
       message_id: mail.messageId || null, sender: mail.from.slice(0, 200), subject: mail.subject.slice(0, 300), body: mail.body.slice(0, MAX_BODY_CHARS), status: 'queued',

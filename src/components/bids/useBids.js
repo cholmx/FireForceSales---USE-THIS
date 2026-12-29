@@ -162,9 +162,18 @@ export function useBids() {
   }, []);
   const loadInbox = useCallback(async () => {
     const { data, error: err } = await supabase.from('bid_inbox').select('id, received_at, sender, subject, status, leads_found, note')
-      .order('received_at', { ascending: false }).limit(10);
+      .neq('status', 'ignored').order('received_at', { ascending: false }).limit(10);
     if (err) throw err;
     return data;
+  }, []);
+
+  // Senders the alert address turned away (so they can be allowed with one click)
+  const loadIgnoredSenders = useCallback(async () => {
+    const { data, error: err } = await supabase.from('bid_inbox').select('id, received_at, sender, subject')
+      .eq('status', 'ignored').order('received_at', { ascending: false }).limit(30);
+    if (err) throw err;
+    const seen = new Set();
+    return data.filter((m) => (seen.has(m.sender) ? false : seen.add(m.sender)));
   }, []);
 
   const counts = useMemo(() => countySet(counties), [counties]);
@@ -172,5 +181,5 @@ export function useBids() {
 
   return { leads, counties, countyKeys: counts, settings, loading, error, feedStatus, lastUpdated,
     reload: load, importLeads, loadSamples, updateLead, deleteLeads, saveSettings, refreshFeed, runDaily,
-    extractText, getFinderStatus, runDiscovery, checkPage, loadPages, addPage, updatePage, deletePage, loadInbox };
+    extractText, getFinderStatus, runDiscovery, checkPage, loadPages, addPage, updatePage, deletePage, loadInbox, loadIgnoredSenders };
 }

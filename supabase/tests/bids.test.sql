@@ -166,6 +166,16 @@ DO $$ BEGIN
   INSERT INTO bid_inbox (message_id, subject) VALUES ('<fake>', 'x'); RAISE EXCEPTION 'FAILED: office forged an inbox row';
 EXCEPTION WHEN insufficient_privilege THEN RAISE NOTICE 'ok - the inbox can only be written by the server'; END $$;
 
+RESET ROLE;
+INSERT INTO bid_inbox (sender, subject, status, note) VALUES ('alerts@newspaper.example', 'Legal notices', 'ignored', 'Sender is not on the allowed list');
+DO $$ BEGIN
+  INSERT INTO bid_inbox (sender, status) VALUES ('x@y.example', 'bogus'); RAISE EXCEPTION 'FAILED: bad inbox status accepted';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'ok - the inbox only accepts known statuses'; END $$;
+SELECT pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+SELECT pg_temp.assert((SELECT count(*) FROM bid_inbox WHERE status = 'ignored') = 1, 'office admin can see ignored senders');
+SELECT pg_temp.as_user('00000000-0000-0000-0000-0000000000b1');
+SELECT pg_temp.assert((SELECT count(*) FROM bid_inbox WHERE status = 'ignored') = 0, 'sales cannot see ignored senders');
+
 SELECT pg_temp.as_user(NULL);
 DO $$ BEGIN
   PERFORM count(*) FROM bid_watch_pages; RAISE EXCEPTION 'FAILED: anon read pages';

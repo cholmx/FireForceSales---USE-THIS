@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   areaOf, countySet, daysUntil, dueInfo, isClosed, computeMetrics, filterLeads, sortLeads, DEFAULT_FILTERS,
   parseLeadsJson, parseItemLines, leadFromForm, safeUrl, nfpaOf, brandsOf, itemSummary,
+  allowRuleFor, addAllowedSender, countiesFor, NEWS_PORTALS, ALERT_KEYWORDS,
 } from './bidUtils';
 
 const set = countySet([{ state: 'OH', county: 'Stark' }, { state: 'OH', county: 'Columbiana' }, { state: 'WV', county: 'Ohio' }, { state: 'PA', county: 'Erie' }]);
@@ -134,5 +135,30 @@ describe('entering and pasting leads', () => {
     expect(lead).toMatchObject({ agency_name: 'Test FD', city: null, county: 'Stark', solicitation_number: null, grant_funded: true, summary: 's' });
     expect(lead.items).toHaveLength(1);
     expect(lead.sources).toEqual([{ source: 'Entered by hand', url: 'https://x.example' }]);
+  });
+});
+
+describe('local news setup helpers', () => {
+  it('allows a whole company domain, but only the exact address for free mail', () => {
+    expect(allowRuleFor('Alerts@Newspaper.Example')).toBe('newspaper.example');
+    expect(allowRuleFor('boss@gmail.com')).toBe('boss@gmail.com');
+    expect(allowRuleFor('x@yahoo.com')).toBe('x@yahoo.com');
+    expect(allowRuleFor('no-at-sign')).toBeNull();
+    expect(allowRuleFor('trailing@')).toBeNull();
+    expect(allowRuleFor('')).toBeNull();
+    expect(allowRuleFor(undefined)).toBeNull();
+  });
+  it('adds a sender once, keeping what is already there', () => {
+    expect(addAllowedSender('', 'bidnet.com')).toBe('bidnet.com');
+    expect(addAllowedSender('bidnet.com, a@b.com', 'news.example')).toBe('bidnet.com, a@b.com, news.example');
+    expect(addAllowedSender('bidnet.com', 'BidNet.com')).toBe('bidnet.com');
+    expect(addAllowedSender('a; b  c', null)).toBe('a, b, c');
+  });
+  it('lists counties per state and covers all three states', () => {
+    const rows = [{ state: 'OH', county: 'Stark' }, { state: 'OH', county: 'Lake' }, { state: 'PA', county: 'Erie' }];
+    expect(countiesFor(rows, 'OH')).toEqual(['Lake', 'Stark']);
+    expect(NEWS_PORTALS.map((p) => p.state)).toEqual(['OH', 'PA', 'WV']);
+    expect(NEWS_PORTALS.every((p) => /^https:\/\//.test(p.url))).toBe(true);
+    expect(ALERT_KEYWORDS.length).toBeGreaterThan(5);
   });
 });

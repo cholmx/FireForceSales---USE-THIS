@@ -119,3 +119,39 @@ export function leadFromForm(f) {
     sources: f.source_url.trim() ? [{ source: f.source_name.trim() || 'Entered by hand', url: f.source_url.trim() }] : [],
   };
 }
+
+// ── Local news: the statewide public-notice sites run by each state's newspaper association ──────────
+// Together they cover every county we serve, so alerts from these three replace checking dozens of local papers.
+export const NEWS_PORTALS = [
+  { state: 'OH', name: 'Public Notices Ohio', owner: 'Ohio News Media Association', url: 'https://publicnoticesohio.com',
+    note: 'Free to search by county and keyword. Custom email alerts may be a paid feature: check when you sign up.' },
+  { state: 'PA', name: 'Public Notice PA', owner: 'Pennsylvania NewsMedia Association', url: 'https://publicnoticepa.com',
+    note: 'Offers email notifications for saved searches.' },
+  { state: 'WV', name: 'WV Legals', owner: 'West Virginia Press Association', url: 'https://wvlegals.com',
+    note: 'Free search and email alerts by county or keyword.' },
+];
+
+// Words to put in each portal's saved search / alert
+export const ALERT_KEYWORDS = ['fire truck', 'fire apparatus', 'pumper', 'tanker', 'SCBA', 'self-contained breathing', 'turnout gear',
+  'bunker gear', 'thermal imaging', 'extrication', 'fire hose', 'firefighting', 'fire department', 'fire district', 'ambulance'];
+
+export const countiesFor = (counties, state) => counties.filter((c) => c.state === state).map((c) => c.county).sort();
+
+// Free mail providers: never allow a whole domain like gmail.com, only the exact address
+const FREE_MAIL = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'aol.com', 'icloud.com', 'me.com', 'proton.me', 'protonmail.com']);
+
+// What to add to the allowed-senders list for a turned-away sender: the whole domain (alerts often come from several
+// addresses at one company), or just the address for free mail providers.
+export function allowRuleFor(sender) {
+  const addr = String(sender ?? '').trim().toLowerCase();
+  const at = addr.lastIndexOf('@');
+  if (at < 1 || at === addr.length - 1) return null;
+  const domain = addr.slice(at + 1);
+  return FREE_MAIL.has(domain) ? addr : domain;
+}
+
+export function addAllowedSender(list, rule) {
+  const parts = String(list ?? '').split(/[,\s;]+/).map((x) => x.trim()).filter(Boolean);
+  if (!rule || parts.some((p) => p.toLowerCase() === rule.toLowerCase())) return parts.join(', ');
+  return [...parts, rule].join(', ');
+}

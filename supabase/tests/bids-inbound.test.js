@@ -12,15 +12,16 @@ const reset = () => {
 
 const makeAdmin = () => ({
   from: (table) => {
-    let op = 'select'; let payload; let gte;
+    let op = 'select'; let payload; let gte; const eqs = [];
     const api = {
-      select: () => api, gte: (k, v) => { gte = [k, v]; return api; }, insert: (p) => { op = 'insert'; payload = p; return api; },
+      select: () => api, eq: (k, v) => { eqs.push([k, v]); return api; }, gte: (k, v) => { gte = [k, v]; return api; }, insert: (p) => { op = 'insert'; payload = p; return api; },
       then: (res, rej) => (async () => {
         if (op === 'insert') {
           if (payload.message_id && h.db[table].some((r) => r.message_id === payload.message_id)) return { error: { message: 'duplicate key value violates unique constraint' } };
           h.db[table].push({ id: h.db[table].length + 1, received_at: new Date().toISOString(), ...payload }); return { error: null };
         }
-        const rows = gte ? h.db[table].filter((r) => String(r[gte[0]]) >= gte[1]) : h.db[table];
+        let rows = gte ? h.db[table].filter((r) => String(r[gte[0]]) >= gte[1]) : h.db[table];
+        rows = rows.filter((r) => eqs.every(([k, v]) => r[k] === v));
         return { data: rows, error: null };
       })().then(res, rej),
     };
@@ -109,12 +110,34 @@ describe('allow-list, limits and duplicates', () => {
       const r = await post(generic({ from }), shared);
       expect(r.json.accepted, from).toBe(false);
     }
-    expect(h.db.bid_inbox).toHaveLength(3);
+    expect(h.db.bid_inbox.filter((m) => m.status === 'queued')).toHaveLength(3);
+  });
+  it('remembers who it turned away (sender and subject only, never the body), once per sender per day', async () => {
+    const r = await post(generic({ from: 'News Alerts <alerts@newspaper.example>', subject: 'Legal notices today', text: 'private notice text' }), shared);
+    expect(r.json.accepted).toBe(false);
+    expect(h.db.bid_inbox).toHaveLength(1);
+    expect(h.db.bid_inbox[0]).toMatchObject({ sender: 'alerts@newspaper.example', subject: 'Legal notices today', status: 'ignored', body: null });
+    expect(JSON.stringify(h.db.bid_inbox)).not.toContain('private notice text');
+    await post(generic({ from: 'alerts@newspaper.example', message_id: '<again>' }), shared);
+    expect(h.db.bid_inbox).toHaveLength(1);
+    await post(generic({ from: 'other@another.example', message_id: '<other>' }), shared);
+    expect(h.db.bid_inbox).toHaveLength(2);
+  });
+  it('does not log senders without a real address, or past the daily cap', async () => {
+    await post(generic({ from: 'no-at-sign' }), shared);
+    expect(h.db.bid_inbox).toHaveLength(0);
+    h.db.bid_inbox = Array.from({ length: 300 }, (_, i) => ({ id: i, received_at: new Date().toISOString(), status: 'processed' }));
+    await post(generic({ from: 'late@stranger.example' }), shared);
+    expect(h.db.bid_inbox).toHaveLength(300);
+  });
+  it('does not log a rejected sender whose mail failed the secret check', async () => {
+    await post(generic({ from: 'spoof@stranger.example' }), { 'x-inbound-secret': 'wrong' });
+    expect(h.db.bid_inbox).toHaveLength(0);
   });
   it('accepts nothing while the allow-list is empty', async () => {
     h.db.bid_settings[0].value = '';
     expect((await post(generic(), shared)).json).toMatchObject({ accepted: false, reason: expect.stringMatching(/allowed list/) });
-    expect(h.db.bid_inbox).toHaveLength(0);
+    expect(h.db.bid_inbox.every((m) => m.status === 'ignored')).toBe(true);
   });
   it('ignores a message it has already received', async () => {
     const m = generic({ message_id: '<same>' });
